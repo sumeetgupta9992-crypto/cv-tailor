@@ -113,11 +113,15 @@ Return ONLY the JSON object. No markdown, no explanation.`;
     const message = await client.messages.create({
       model: 'claude-sonnet-5-5',
       max_tokens: 4096,
+      thinking: { type: 'between_tools' },
       system: CV_INSTRUCTIONS,
       messages: [{ role: 'user', content: userPrompt }],
     });
 
-    const rawText = message.content[0].type === 'text' ? message.content[0].text : '';
+    const rawText = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('');
     const jsonStr = extractJSON(rawText);
     const parsed = JSON.parse(jsonStr);
 

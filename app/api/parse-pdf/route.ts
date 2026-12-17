@@ -50,6 +50,7 @@ export async function POST(request: NextRequest) {
       const message = await client.messages.create({
         model: 'claude-sonnet-5-5',
         max_tokens: 4096,
+        thinking: { type: 'between_tools' },
         messages: [
           {
             role: 'user',
@@ -78,8 +79,10 @@ If the URL is already visible as text in the document, keep it as-is. Only add t
         ],
       });
 
-      const text =
-        message.content[0].type === 'text' ? message.content[0].text : '';
+      const text = message.content
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('');
 
       const trimmedText = text.trim();
       if (!trimmedText) {

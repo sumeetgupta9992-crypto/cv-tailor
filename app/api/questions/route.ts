@@ -52,10 +52,14 @@ Return ONLY a JSON array. No markdown, no explanation:
     const message = await client.messages.create({
       model: 'claude-sonnet-5-5',
       max_tokens: 1024,
+      thinking: { type: 'between_tools' },
       messages: [{ role: 'user', content: userPrompt }],
     });
 
-    const rawText = message.content[0].type === 'text' ? message.content[0].text : '[]';
+    const rawText = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('');
     const jsonStr = extractJSON(rawText);
     const questions = JSON.parse(jsonStr);
 
