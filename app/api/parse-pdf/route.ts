@@ -81,7 +81,15 @@ If the URL is already visible as text in the document, keep it as-is. Only add t
       const text =
         message.content[0].type === 'text' ? message.content[0].text : '';
 
-      return NextResponse.json({ success: true, text: text.trim() });
+      const trimmedText = text.trim();
+      if (!trimmedText) {
+        return NextResponse.json(
+          { success: false, error: 'Could not extract text from PDF file' },
+          { status: 422 }
+        );
+      }
+
+      return NextResponse.json({ success: true, text: trimmedText });
     }
 
     return NextResponse.json(

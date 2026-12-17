@@ -101,6 +101,7 @@ export default function Home() {
   const [pdfDownloadDone, setPdfDownloadDone] = useState(false);
   const [magicMsgIdx, setMagicMsgIdx] = useState(0);
   const [pendingCvContent, setPendingCvContent] = useState('');
+  const pendingCvContentRef = useRef('');
   const [pendingMode, setPendingMode] = useState<'existing' | 'scratch' | null>(null);
   const [jdRequirements, setJdRequirements] = useState<JDRequirement[]>([]);
   const [analysisQuestions, setAnalysisQuestions] = useState<AnalysisQuestion[]>([]);
@@ -267,6 +268,7 @@ export default function Home() {
           setRefinementCount(session.refinementCount);
           setRefinementChanges(session.refinementChanges);
           setPendingCvContent(session.pendingCvContent || session.cvContent || '');
+          pendingCvContentRef.current = session.pendingCvContent || session.cvContent || '';
           if (session.email) setUserEmail(session.email);
           if (session.supabaseRowId) setSupabaseRowId(session.supabaseRowId);
           setAppMode('success');
@@ -307,6 +309,7 @@ export default function Home() {
     setInterviewAnswers(Array(INTERVIEW_QUESTIONS.length).fill(''));
     setCurrentAnswer('');
     setCvJson(null);
+    pendingCvContentRef.current = '';
     setRefinementCount(0);
     setRefinementFeedback('');
     setRefinementChanges([]);
@@ -331,13 +334,14 @@ export default function Home() {
 
 
   const proceedToGenerate = async () => {
-    if (!pendingCvContent.trim()) {
+    const cvContent = pendingCvContentRef.current;
+    if (!cvContent.trim()) {
       setErrorMsg('CV content was lost. Please go back and re-upload your CV.');
       setAppMode('error');
       return;
     }
     const qa = analysisQuestions.map((q, i) => ({ question: q.question, answer: analysisAnswers[i] ?? '' }));
-    await generateCV(pendingCvContent, qa);
+    await generateCV(cvContent, qa);
   };
 
   const generateCV = async (cvText: string, answers: Array<{ question: string; answer: string }>) => {
@@ -409,6 +413,12 @@ export default function Home() {
   };
 
   const runAnalysis = async (cvText: string) => {
+    if (!cvText.trim()) {
+      setErrorMsg('No readable CV content was found. Please re-upload your CV.');
+      setAppMode('error');
+      return;
+    }
+    pendingCvContentRef.current = cvText;
     setPendingCvContent(cvText);
     setAnalysisAnswers([]);
     setCurrentAnalysisAnswer('');
@@ -451,16 +461,30 @@ export default function Home() {
     setAppMode('analyzing');
     let cvContent = '';
     if (cvFiles.length > 0) {
-      const parsed = await Promise.all(
-        cvFiles.map(async (file) => {
-          const fd = new FormData();
-          fd.append('file', file);
-          const res = await fetch('/api/parse-pdf', { method: 'POST', body: fd });
-          const d = await res.json();
-          return d.success ? d.text : '';
-        })
-      );
-      cvContent = parsed.filter(Boolean).join('\n\n---\n\n');
+      try {
+        const parsed = await Promise.all(
+          cvFiles.map(async (file) => {
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await fetch('/api/parse-pdf', { method: 'POST', body: fd });
+            const d = await res.json();
+            return d.success && d.text?.trim()
+              ? { text: d.text.trim(), error: '' }
+              : { text: '', error: d.error || 'Could not read this file' };
+          })
+        );
+        const parseError = parsed.find((result) => result.error);
+        if (parseError) {
+          setErrorMsg(`${parseError.error}. Please re-upload your CV.`);
+          setAppMode('error');
+          return;
+        }
+        cvContent = parsed.map((result) => result.text).join('\n\n---\n\n');
+      } catch (error) {
+        setErrorMsg(error instanceof Error ? error.message : 'Could not read your CV. Please re-upload it.');
+        setAppMode('error');
+        return;
+      }
     }
     const fullCvText = [cvContent, additionalInfo.trim()].filter(Boolean).join('\n\n');
     await runAnalysis(fullCvText);
@@ -802,6 +826,7 @@ export default function Home() {
         // otherwise keep the original pendingCvContent so the API call doesn't fail.
         if (reparsed.trim()) {
           cvText = reparsed;
+          pendingCvContentRef.current = cvText;
           setPendingCvContent(cvText);
         }
       }
