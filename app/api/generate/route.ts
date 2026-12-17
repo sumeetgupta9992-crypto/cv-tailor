@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
+import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import { CV_INSTRUCTIONS } from '@/app/lib/cv-instructions';
 
 const client = new Anthropic({
@@ -20,9 +21,204 @@ type ParsedGenerateResponse = CVData & {
   changes?: string[];
 };
 
+const CV_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
+  type: 'object',
+  properties: {
+    cvData: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        email: { type: 'string' },
+        phone: { type: 'string' },
+        location: { type: 'string' },
+        links: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string' },
+              url: { type: 'string' },
+            },
+            required: ['label', 'url'],
+            additionalProperties: false,
+          },
+        },
+        tagline: { type: 'string' },
+        summary: { type: 'string' },
+        skills: {
+          type: 'object',
+          properties: {
+            languages: { type: 'array', items: { type: 'string' } },
+            frameworks_and_tools: { type: 'array', items: { type: 'string' } },
+            cloud_databases_infra: { type: 'array', items: { type: 'string' } },
+            coursework: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['languages', 'frameworks_and_tools', 'cloud_databases_infra', 'coursework'],
+          additionalProperties: false,
+        },
+        experience: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              company: { type: 'string' },
+              duration: { type: 'string' },
+              location: { type: 'string' },
+              context: { type: 'string' },
+              sub_roles: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    subtitle: { type: 'string' },
+                    bullets: { type: 'array', items: { type: 'string' } },
+                  },
+                  required: ['title', 'bullets'],
+                  additionalProperties: false,
+                },
+              },
+              bullets: { type: 'array', items: { type: 'string' } },
+              title: { type: 'string' },
+            },
+            required: ['company', 'duration', 'location', 'context', 'sub_roles', 'bullets', 'title'],
+            additionalProperties: false,
+          },
+        },
+        education: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              degree: { type: 'string' },
+              institution: { type: 'string' },
+              year: { type: 'string' },
+              gpa_or_percentage: { type: 'string' },
+              details: { type: 'string' },
+            },
+            required: ['degree', 'institution', 'year', 'gpa_or_percentage', 'details'],
+            additionalProperties: false,
+          },
+        },
+        projects: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              description: { type: 'string' },
+              tech_stack: { type: 'string' },
+              links: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    url: { type: 'string' },
+                  },
+                  required: ['label', 'url'],
+                  additionalProperties: false,
+                },
+              },
+              bullets: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['name', 'description', 'tech_stack', 'links', 'bullets'],
+            additionalProperties: false,
+          },
+        },
+        certifications: { type: 'array', items: { type: 'string' } },
+        publications: { type: 'array', items: { type: 'string' } },
+        interests: { type: 'array', items: { type: 'string' } },
+        additional_sections: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              items: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['title', 'items'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: [
+        'name',
+        'email',
+        'phone',
+        'location',
+        'links',
+        'tagline',
+        'summary',
+        'skills',
+        'experience',
+        'education',
+        'projects',
+        'certifications',
+        'publications',
+        'interests',
+        'additional_sections',
+      ],
+      additionalProperties: false,
+    },
+    changes: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+  },
+  required: ['cvData'],
+  additionalProperties: false,
+};
+
+function removeJSONComments(text: string): string {
+  let result = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    const next = text[i + 1];
+
+    if (inString) {
+      result += char;
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      result += char;
+    } else if (char === '/' && next === '/') {
+      i += 2;
+      while (i < text.length && text[i] !== '\n') i += 1;
+      result += '\n';
+    } else if (char === '/' && next === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        if (text[i] === '\n') result += '\n';
+        i += 1;
+      }
+      i += 1;
+    } else {
+      result += char;
+    }
+  }
+
+  return result;
+}
+
 function parseJSONResponse(text: string): unknown {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const cleaned = (fenced ? fenced[1] : text).trim();
+  const cleaned = removeJSONComments(fenced ? fenced[1] : text)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/,\s*([}\]])/g, '$1')
+    .trim();
 
   try {
     return JSON.parse(cleaned);
@@ -112,7 +308,7 @@ Return a JSON object with two fields:
 
 In the "changes" array, list 3-5 specific improvements made (e.g., "Reordered bullets to highlight cloud architecture experience", "Refined summary to emphasize leadership impact"). Be concise and user-friendly.
 
-Return ONLY valid JSON. No markdown, no explanation.`;
+Use the return_cv tool to return the updated CV and changes. Do not return raw JSON text.`;
     } else {
       userPrompt = `${hasJD ? 'Tailor' : 'Improve'} the following CV${hasJD ? ' for the job description provided' : ' — formatting and language only, preserve all content'}. Apply all CV writing rules from your instructions.
 
@@ -122,7 +318,7 @@ ${PRESERVATION_RULES}
 CV Content:
 ${cvText}${addlContext}${jdContext}${qaContext}
 
-Return ONLY the JSON object. No markdown, no explanation.`;
+Use the return_cv tool to return the CV data. Do not return raw JSON text.`;
     }
 
     console.log('[generate] system prompt (first 500 chars):', CV_INSTRUCTIONS.slice(0, 500));
@@ -132,19 +328,31 @@ Return ONLY the JSON object. No markdown, no explanation.`;
       model: 'claude-sonnet-5-5',
       max_tokens: 4096,
       thinking: { type: 'between_tools' },
-      system: CV_INSTRUCTIONS,
+      system: `${CV_INSTRUCTIONS}\n\nUse the return_cv tool to return the CV data. Do not return raw JSON text.`,
       messages: [{ role: 'user', content: userPrompt }],
+      tools: [
+        {
+          name: 'return_cv',
+          description: 'Return the tailored CV data and optional refinement changes.',
+          input_schema: CV_TOOL_INPUT_SCHEMA,
+        },
+      ],
     });
 
+    const toolBlock = message.content.find(
+      (block) => block.type === 'tool_use' && block.name === 'return_cv'
+    );
     const rawText = message.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('');
-    let parsed: unknown;
+    console.log('[generate] Full raw response text:', rawText);
+
+    let parsed: unknown = toolBlock?.type === 'tool_use' ? toolBlock.input : undefined;
     try {
-      parsed = parseJSONResponse(rawText);
+      if (parsed === undefined) parsed = parseJSONResponse(rawText);
     } catch (error) {
-      console.error('[generate] Raw response text (first 500 chars):', rawText.slice(0, 500));
+      console.error('[generate] Full raw response text on parse failure:', rawText);
       throw error;
     }
 
