@@ -863,7 +863,7 @@ export default function Home() {
         <div className="flex justify-center pt-6 pb-2">
           <img src="/icon.png" alt="Portkey" className="h-20 w-20 object-contain" draggable={false} />
         </div>
-        <main className="max-w-xl mx-auto px-4 py-4 md:py-8 sm:px-6 flex flex-col items-center gap-3 md:gap-6 text-center">
+        <main className="max-w-xl mx-auto px-4 py-4 md:py-5 sm:px-6 flex flex-col items-center gap-3 md:gap-4 text-center">
 
           {/* 1. Quote block */}
           <div className="w-full rounded-2xl p-3 md:p-5 text-left" style={{ backgroundColor: '#FDF3E0' }}>
@@ -942,7 +942,7 @@ export default function Home() {
           </div>
 
           {/* 9. Trust row */}
-          <div className="flex items-center gap-3 md:gap-4 flex-wrap justify-center pb-4 md:pb-8">
+          <div className="flex items-center gap-3 md:gap-4 flex-wrap justify-center pb-4 md:pb-5">
             {['ATS-friendly', 'Word doc download', '3 refinements included'].map((item) => (
               <span key={item} className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                 <CheckCircle className="w-3.5 h-3.5 flex-shrink-0" style={{ color: '#D4A843' }} />

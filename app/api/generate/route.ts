@@ -111,7 +111,7 @@ Return ONLY the JSON object. No markdown, no explanation.`;
     console.log('[generate] user prompt (first 500 chars):', userPrompt.slice(0, 500));
 
     const message = await client.messages.create({
-      model: 'claude-sonnet-4-5-20250929',
+      model: 'claude-sonnet-5-5',
       max_tokens: 4096,
       system: CV_INSTRUCTIONS,
       messages: [{ role: 'user', content: userPrompt }],

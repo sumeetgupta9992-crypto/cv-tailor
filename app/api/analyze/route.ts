@@ -43,7 +43,7 @@ questions: array of 2-5 objects { "question": string, "options": string[]|null }
 FRESHER DETECTION: If the profile suggests a college student or fresher (current student, recent grad, no full-time work experience, internships only), frame ALL questions positively and assume they have done SOMETHING in every area. Never ask "Do you have X?" — instead ask "Which of these best describes your X?" or "What type of X have you done?". Never frame questions in a way that leads to a dead-end "No" answer. Assume they have academic projects, coursework, club activities, or online learning to draw from.`;
 
     const message = await client.messages.create({
-      model: 'claude-sonnet-4-5-20250929',
+      model: 'claude-sonnet-5-5',
       max_tokens: 1024,
       system: ANALYZE_SYSTEM,
       messages: [{ role: 'user', content: userPrompt }],
