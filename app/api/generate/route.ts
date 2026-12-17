@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import { CV_INSTRUCTIONS } from '@/app/lib/cv-instructions';
+import { parseAnthropicJSON } from '@/app/lib/json-response';
 
 const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
@@ -170,67 +171,6 @@ const CV_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
   additionalProperties: false,
 };
 
-function removeJSONComments(text: string): string {
-  let result = '';
-  let inString = false;
-  let escaped = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    const next = text[i + 1];
-
-    if (inString) {
-      result += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inString = true;
-      result += char;
-    } else if (char === '/' && next === '/') {
-      i += 2;
-      while (i < text.length && text[i] !== '\n') i += 1;
-      result += '\n';
-    } else if (char === '/' && next === '*') {
-      i += 2;
-      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
-        if (text[i] === '\n') result += '\n';
-        i += 1;
-      }
-      i += 1;
-    } else {
-      result += char;
-    }
-  }
-
-  return result;
-}
-
-function parseJSONResponse(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const cleaned = removeJSONComments(fenced ? fenced[1] : text)
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-    .replace(/,\s*([}\]])/g, '$1')
-    .trim();
-
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const objectMatch = cleaned.match(/\{[\s\S]*\}/);
-    if (objectMatch) {
-      return JSON.parse(objectMatch[0]);
-    }
-    throw new Error('Response did not contain a JSON object');
-  }
-}
-
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -350,7 +290,7 @@ Use the return_cv tool to return the CV data. Do not return raw JSON text.`;
 
     let parsed: unknown = toolBlock?.type === 'tool_use' ? toolBlock.input : undefined;
     try {
-      if (parsed === undefined) parsed = parseJSONResponse(rawText);
+      if (parsed === undefined) parsed = parseAnthropicJSON(rawText, 'generate');
     } catch (error) {
       console.error('[generate] Full raw response text on parse failure:', rawText);
       throw error;

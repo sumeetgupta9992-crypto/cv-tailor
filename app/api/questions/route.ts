@@ -1,18 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
+import type { Tool } from '@anthropic-ai/sdk/resources/messages';
+import { parseAnthropicJSON } from '@/app/lib/json-response';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-function extractJSON(text: string): string {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-  if (fenced) return fenced[1].trim();
-  const firstBracket = text.indexOf('[');
-  const lastBracket = text.lastIndexOf(']');
-  if (firstBracket !== -1 && lastBracket !== -1) {
-    return text.slice(firstBracket, lastBracket + 1);
-  }
-  return text.trim();
-}
+const QUESTIONS_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
+  type: 'object',
+  properties: {
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          question: { type: 'string' },
+          options: {
+            anyOf: [
+              { type: 'array', items: { type: 'string' } },
+              { type: 'null' },
+            ],
+          },
+        },
+        required: ['question', 'options'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['questions'],
+  additionalProperties: false,
+};
 
 export async function POST(request: NextRequest) {
   try {
@@ -43,27 +59,44 @@ Rules:
 - Use options (multiple choice) when there are standard choices; use null for open-ended
 - Do NOT ask about things already stated in the documents
 
-Return ONLY a JSON array. No markdown, no explanation:
-[
-  { "question": "What is your experience level?", "options": ["Fresher (0–1 yrs)", "Early career (1–3 yrs)", "Mid-level (4–7 yrs)", "Senior (8+ yrs)"] },
-  { "question": "Which specific role are you targeting?", "options": null }
-]`;
+Use the return_questions tool to return an object with a "questions" array:
+{
+  "questions": [
+    { "question": "What is your experience level?", "options": ["Fresher (0–1 yrs)", "Early career (1–3 yrs)", "Mid-level (4–7 yrs)", "Senior (8+ yrs)"] },
+    { "question": "Which specific role are you targeting?", "options": null }
+  ]
+}`;
 
     const message = await client.messages.create({
       model: 'claude-sonnet-5-5',
       max_tokens: 1024,
       thinking: { type: 'between_tools' },
       messages: [{ role: 'user', content: userPrompt }],
+      tools: [
+        {
+          name: 'return_questions',
+          description: 'Return the minimum clarifying questions needed.',
+          input_schema: QUESTIONS_TOOL_INPUT_SCHEMA,
+        },
+      ],
     });
 
+    const toolBlock = message.content.find(
+      (block) => block.type === 'tool_use' && block.name === 'return_questions'
+    );
     const rawText = message.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('');
-    const jsonStr = extractJSON(rawText);
-    const questions = JSON.parse(jsonStr);
+    const parsed = toolBlock?.type === 'tool_use'
+      ? toolBlock.input
+      : parseAnthropicJSON(rawText, 'questions');
+    const questions = (parsed as { questions?: unknown[] }).questions;
 
-    return NextResponse.json({ success: true, questions: Array.isArray(questions) ? questions : [] });
+    return NextResponse.json({
+      success: true,
+      questions: Array.isArray(questions) ? questions : [],
+    });
   } catch (error) {
     console.error('Error generating questions:', error);
     return NextResponse.json(

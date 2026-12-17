@@ -1,20 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
+import type { Tool } from '@anthropic-ai/sdk/resources/messages';
+import { parseAnthropicJSON } from '@/app/lib/json-response';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-const ANALYZE_SYSTEM = `You are a CV analysis assistant. Return only valid JSON, no markdown, no explanation.`;
+const ANALYZE_SYSTEM = `You are a CV analysis assistant. Use the return_analysis tool to return the analysis. Do not return raw JSON text.`;
 
-function extractJSON(text: string): string {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-  if (fenced) return fenced[1].trim();
-  const firstBrace = text.indexOf('{');
-  const lastBrace = text.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1) {
-    return text.slice(firstBrace, lastBrace + 1);
-  }
-  return text.trim();
-}
+const ANALYSIS_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
+  type: 'object',
+  properties: {
+    jd_requirements: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          requirement: { type: 'string' },
+          match_status: {
+            type: 'string',
+            enum: ['strong_match', 'partial_match', 'not_found'],
+          },
+        },
+        required: ['requirement', 'match_status'],
+        additionalProperties: false,
+      },
+    },
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          question: { type: 'string' },
+          options: {
+            anyOf: [
+              { type: 'array', items: { type: 'string' } },
+              { type: 'null' },
+            ],
+          },
+        },
+        required: ['question', 'options'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['jd_requirements', 'questions'],
+  additionalProperties: false,
+};
 
 export async function POST(request: NextRequest) {
   try {
@@ -29,7 +60,7 @@ ${cvContent || '(not provided)'}
 
 ${hasJD ? `Job Description:\n${jobDescription}` : ''}
 
-Return ONLY this JSON:
+Use the return_analysis tool to return:
 {
   "jd_requirements": [],
   "questions": []
@@ -48,19 +79,34 @@ FRESHER DETECTION: If the profile suggests a college student or fresher (current
       thinking: { type: 'between_tools' },
       system: ANALYZE_SYSTEM,
       messages: [{ role: 'user', content: userPrompt }],
+      tools: [
+        {
+          name: 'return_analysis',
+          description: 'Return the CV analysis requirements and clarifying questions.',
+          input_schema: ANALYSIS_TOOL_INPUT_SCHEMA,
+        },
+      ],
     });
 
+    const toolBlock = message.content.find(
+      (block) => block.type === 'tool_use' && block.name === 'return_analysis'
+    );
     const rawText = message.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('');
-    const jsonStr = extractJSON(rawText);
-    const parsed = JSON.parse(jsonStr);
+    const parsed = toolBlock?.type === 'tool_use'
+      ? toolBlock.input
+      : parseAnthropicJSON(rawText, 'analyze');
+    const analysis = parsed as {
+      jd_requirements?: unknown[];
+      questions?: unknown[];
+    };
 
     return NextResponse.json({
       success: true,
-      jd_requirements: Array.isArray(parsed.jd_requirements) ? parsed.jd_requirements : [],
-      questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+      jd_requirements: Array.isArray(analysis.jd_requirements) ? analysis.jd_requirements : [],
+      questions: Array.isArray(analysis.questions) ? analysis.questions : [],
     });
   } catch (error) {
     console.error('Analyze error:', error);
