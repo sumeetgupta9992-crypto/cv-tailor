@@ -3,6 +3,7 @@ import {
   Document,
   Packer,
   Paragraph,
+  ParagraphChild,
   TextRun,
   Tab,
   ExternalHyperlink,
@@ -26,6 +27,7 @@ type Contact = {
 type SubRole = {
   title: string;
   subtitle?: string | null;
+  duration?: string | null;
   bullets: string[];
 };
 
@@ -65,6 +67,7 @@ type SkillCategories = {
   languages?: string[];
   frameworks_and_tools?: string[];
   cloud_databases_infra?: string[];
+  tools_and_platforms?: string[];
   coursework?: string[];
 };
 
@@ -101,24 +104,43 @@ function parseBoldRuns(text: string, size: number, color: string): TextRun[] {
 // Right tab stop (twips). A4 text width with 720-twip margins ≈ 10466 twips.
 const RIGHT_TAB = 10100;
 
-function sectionHeader(title: string): Paragraph {
+type WordLayoutParams = {
+  bodySize: number;
+  sectionBefore: number;
+  sectionAfter: number;
+  margin: number;
+};
+
+const WORD_LAYOUT_ATTEMPTS: WordLayoutParams[] = [
+  { bodySize: 21, sectionBefore: 80, sectionAfter: 40, margin: 720 },
+  { bodySize: 20, sectionBefore: 80, sectionAfter: 40, margin: 720 },
+  { bodySize: 19, sectionBefore: 80, sectionAfter: 40, margin: 720 },
+  { bodySize: 19, sectionBefore: 40, sectionAfter: 20, margin: 720 },
+  { bodySize: 19, sectionBefore: 20, sectionAfter: 10, margin: 576 },
+];
+
+function scaleSize(size: number, bodySize: number): number {
+  return Math.round(size * bodySize / 21);
+}
+
+function sectionHeader(title: string, layout: WordLayoutParams): Paragraph {
   return new Paragraph({
-    children: [new TextRun({ text: title, bold: true, size: 22, color: "2B579A" })],
+    children: [new TextRun({ text: title, bold: true, size: 22, color: "333333" })],
     border: {
-      bottom: { color: "2B579A", style: BorderStyle.SINGLE, size: 4, space: 4 },
+      bottom: { color: "CCCCCC", style: BorderStyle.SINGLE, size: 4, space: 4 },
     },
-    spacing: { before: 80, after: 40 },
+    spacing: { before: layout.sectionBefore, after: layout.sectionAfter },
   });
 }
 
-function bulletParagraph(text: string): Paragraph {
+function bulletParagraph(text: string, layout: WordLayoutParams): Paragraph {
   return new Paragraph({
     children: [
-      new TextRun({ text: "•\t", size: 21, color: "1A1A1A" }),
-      ...parseBoldRuns(text, 21, "1A1A1A"),
+      new TextRun({ text: "•\t", size: layout.bodySize, color: "1A1A1A" }),
+      ...parseBoldRuns(text, layout.bodySize, "1A1A1A"),
     ],
     indent: { left: 240, hanging: 240 },
-    spacing: { before: 0, after: 0, line: 240 },
+    spacing: { before: 0, after: 20, line: 240 },
   });
 }
 
@@ -127,7 +149,15 @@ function safeHref(url: string): string {
 }
 
 function normalizeExp(exp: Experience): { company: string; duration: string; location?: string | null; context?: string | null; sub_roles: SubRole[] } {
-  if (exp.sub_roles?.length) return exp as any;
+  if (exp.sub_roles?.length) {
+    return {
+      company: exp.company,
+      duration: exp.duration,
+      location: exp.location,
+      context: exp.context,
+      sub_roles: exp.sub_roles,
+    };
+  }
   return {
     company: exp.company,
     duration: exp.duration,
@@ -141,6 +171,117 @@ function safeText(text: unknown): string {
   const s = typeof text === 'string' ? text : String(text ?? '');
   if (s.includes('₹')) console.log('[download-word] ₹ detected in text:', s.substring(0, 80));
   return s;
+}
+
+function estimateTextLines(text: string, width: number, fontSize: number): number {
+  const charsPerLine = Math.max(40, Math.floor(width / (fontSize * 0.45)));
+  return Math.max(1, Math.ceil(text.length / charsPerLine));
+}
+
+function estimateWordHeight(cvData: CVData, layout: WordLayoutParams): number {
+  const pageWidth = 12240 - layout.margin * 2;
+  const body = layout.bodySize;
+  let height = 0;
+
+  const addText = (text: string, size = body, spacing = 0) => {
+    const lines = estimateTextLines(text, pageWidth, size);
+    height += lines * size * 12 + spacing;
+  };
+
+  addText(cvData.name, 28, 40);
+  if (cvData.tagline?.trim()) addText(cvData.tagline, 21, 20);
+
+  const contactParts = [cvData.email, cvData.phone, cvData.location, cvData.contact?.email, cvData.contact?.phone, cvData.contact?.location]
+    .filter((value): value is string => Boolean(value?.trim()));
+  if (contactParts.length) addText(contactParts.join(' | '), 20, 80);
+
+  const addSection = () => {
+    height += layout.sectionBefore + layout.sectionAfter + 22 * 12;
+  };
+
+  if (cvData.summary?.trim()) {
+    addSection();
+    addText(cvData.summary, body - 2, 60);
+  }
+
+  if (cvData.experience?.length) {
+    addSection();
+    for (const rawExp of cvData.experience) {
+      const exp = normalizeExp(rawExp);
+      height += 80;
+      addText(exp.context?.trim() ? `${exp.company} — ${exp.context}` : exp.company, body + 1, 0);
+      for (const sr of exp.sub_roles) {
+        if (sr.title?.trim()) addText(sr.title, body - 1, 0);
+        if (sr.subtitle?.trim()) addText(sr.subtitle, body - 2, 0);
+        for (const bullet of sr.bullets) addText(bullet, body, 20);
+      }
+    }
+  }
+
+  if (cvData.education?.length) {
+    addSection();
+    for (const edu of cvData.education) {
+      addText(`${edu.institution} — ${edu.degree}${edu.gpa_or_percentage ? ` | ${edu.gpa_or_percentage}` : ''} ${edu.year}`, body - 2, 0);
+    }
+  }
+
+  if (cvData.skills) {
+    addSection();
+    const values = Array.isArray(cvData.skills)
+      ? [cvData.skills.join(' • ')]
+      : Object.values(cvData.skills).filter((value): value is string[] => Array.isArray(value)).map((value) => value.join(' • '));
+    for (const value of values) addText(value, body - 2, 20);
+  }
+
+  if (cvData.projects?.length) {
+    addSection();
+    for (const proj of cvData.projects) {
+      addText(proj.name, body - 1, 0);
+      if (proj.tech_stack?.trim()) addText(proj.tech_stack, body - 4, 0);
+      if (proj.description?.trim()) addText(proj.description, body - 4, 0);
+      for (const bullet of proj.bullets) addText(bullet, body, 20);
+    }
+  }
+
+  for (const item of cvData.certifications || []) {
+    addSection();
+    addText(item, body - 2, 0);
+  }
+  for (const item of cvData.publications || []) {
+    addSection();
+    addText(item, body - 2, 0);
+  }
+  if (cvData.interests?.length) {
+    addSection();
+    addText(cvData.interests.join(' • '), body - 2, 0);
+  }
+  for (const section of cvData.additional_sections || []) {
+    if (!section.title || !section.items?.length) continue;
+    addSection();
+    for (const item of section.items) addText(item, body, 20);
+  }
+
+  return height;
+}
+
+function selectWordLayout(cvData: CVData): WordLayoutParams {
+  const pageHeight = 15840;
+  for (const layout of WORD_LAYOUT_ATTEMPTS) {
+    const contentHeight = pageHeight - layout.margin * 2;
+    const estimatedHeight = estimateWordHeight(cvData, layout);
+    if (estimatedHeight <= contentHeight) {
+      console.log('[download-word] Estimated height:', estimatedHeight, 'content height:', contentHeight);
+      return layout;
+    }
+  }
+  const layout = WORD_LAYOUT_ATTEMPTS[WORD_LAYOUT_ATTEMPTS.length - 1];
+  console.log(
+    '[download-word] Estimated height:',
+    estimateWordHeight(cvData, layout),
+    'content height:',
+    pageHeight - layout.margin * 2
+  );
+  return layout;
 }
 
 export const maxDuration = 60;
@@ -158,6 +299,8 @@ export async function POST(request: NextRequest) {
     }
 
     const cvName = cvData.name?.trim() || 'Candidate';
+    const layout = selectWordLayout(cvData);
+    console.log('[download-word] Selected layout:', layout);
 
     const children: Paragraph[] = [];
 
@@ -169,7 +312,7 @@ export async function POST(request: NextRequest) {
             text: cvName.toUpperCase(),
             bold: true,
             size: 28,
-            color: "2B579A",
+            color: "000000",
           }),
         ],
         alignment: AlignmentType.CENTER,
@@ -207,13 +350,13 @@ export async function POST(request: NextRequest) {
     );
 
     if (textContactItems.length || allLinks.length) {
-      const sep = () => new TextRun({ text: "  |  ", size: 20, color: "888888" });
+      const sep = () => new TextRun({ text: "  |  ", size: scaleSize(20, layout.bodySize), color: "888888" });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const lineChildren: any[] = [];
 
       textContactItems.forEach((item, i) => {
         if (i > 0) lineChildren.push(sep());
-        lineChildren.push(new TextRun({ text: item.trim(), size: 20, color: "888888" }));
+        lineChildren.push(new TextRun({ text: item.trim(), size: scaleSize(20, layout.bodySize), color: "888888" }));
       });
 
       allLinks.forEach((link, i) => {
@@ -221,7 +364,7 @@ export async function POST(request: NextRequest) {
         lineChildren.push(
           new ExternalHyperlink({
             link: safeHref(link.url),
-            children: [new TextRun({ text: link.label || link.url, size: 20 })],
+            children: [new TextRun({ text: link.label || link.url, size: scaleSize(20, layout.bodySize) })],
           })
         );
       });
@@ -237,10 +380,10 @@ export async function POST(request: NextRequest) {
 
     // ── Summary ───────────────────────────────────────────────────────────
     if (cvData.summary?.trim()) {
-      children.push(sectionHeader("SUMMARY"));
+      children.push(sectionHeader("SUMMARY", layout));
       children.push(
         new Paragraph({
-          children: parseBoldRuns(cvData.summary, 19, "1A1A1A"),
+          children: parseBoldRuns(cvData.summary, scaleSize(19, layout.bodySize), "1A1A1A"),
           spacing: { before: 40, after: 60 },
         })
       );
@@ -248,40 +391,61 @@ export async function POST(request: NextRequest) {
 
     // ── Experience ────────────────────────────────────────────────────────
     if (cvData.experience?.length) {
-      children.push(sectionHeader("EXPERIENCE"));
+      children.push(sectionHeader("EXPERIENCE", layout));
 
       for (const rawExp of cvData.experience) {
         const exp = normalizeExp(rawExp);
 
-        // Company + Duration line
-        const companyLineChildren: any[] = [
-          new TextRun({ text: exp.company, bold: true, size: 22, color: "1A1A1A" }),
+        // Company + description + duration line
+        const companyLineChildren: ParagraphChild[] = [
+          new TextRun({ text: exp.company, bold: true, size: scaleSize(22, layout.bodySize), color: "1A1A1A" }),
         ];
-        if (exp.location?.trim()) {
-          companyLineChildren.push(new TextRun({ text: "  ·  " + exp.location.trim(), size: 19, color: "888888" }));
+        if (exp.context?.trim()) {
+          companyLineChildren.push(new TextRun({
+            text: "  —  " + exp.context.trim(),
+            italics: true,
+            size: scaleSize(19, layout.bodySize),
+            color: "444444",
+          }));
         }
         companyLineChildren.push(new Tab());
-        companyLineChildren.push(new TextRun({ text: exp.duration, italics: true, size: 19, color: "888888" }));
+        companyLineChildren.push(new TextRun({
+          text: exp.duration,
+          italics: true,
+          size: scaleSize(19, layout.bodySize),
+          color: "888888",
+        }));
 
         children.push(new Paragraph({
           children: companyLineChildren,
           tabStops: [{ type: TabStopType.RIGHT, position: RIGHT_TAB }],
-          spacing: { before: 120, after: 0 },
+          spacing: { before: 80, after: 0 },
         }));
-
-        // Context paragraph (italic, if present)
-        if (exp.context?.trim()) {
-          children.push(new Paragraph({
-            children: [new TextRun({ text: safeText(exp.context.trim()), size: 19, italics: true, color: "444444" })],
-            spacing: { before: 20, after: 0 },
-          }));
-        }
 
         // Sub-roles
         for (const sr of exp.sub_roles) {
           if (sr.title?.trim()) {
+            const roleChildren: ParagraphChild[] = [
+              new TextRun({
+                text: sr.title,
+                bold: true,
+                size: scaleSize(20, layout.bodySize),
+                color: "444444",
+              }),
+            ];
+            const roleDuration = sr.duration?.trim() || (exp.sub_roles.length === 1 ? exp.duration : '');
+            if (roleDuration) {
+              roleChildren.push(new Tab());
+              roleChildren.push(new TextRun({
+                text: roleDuration,
+                italics: true,
+                size: scaleSize(19, layout.bodySize),
+                color: "888888",
+              }));
+            }
             children.push(new Paragraph({
-              children: [new TextRun({ text: sr.title, bold: true, size: 20, color: "444444" })],
+              children: roleChildren,
+              tabStops: roleDuration ? [{ type: TabStopType.RIGHT, position: RIGHT_TAB }] : undefined,
               spacing: { before: exp.sub_roles.length > 1 ? 60 : 0, after: 0 },
             }));
           }
@@ -292,7 +456,7 @@ export async function POST(request: NextRequest) {
             }));
           }
           for (const bullet of sr.bullets) {
-            children.push(bulletParagraph(safeText(bullet)));
+            children.push(bulletParagraph(safeText(bullet), layout));
           }
         }
       }
@@ -300,23 +464,23 @@ export async function POST(request: NextRequest) {
 
     // ── Education ─────────────────────────────────────────────────────────
     if (cvData.education?.length) {
-      children.push(sectionHeader("EDUCATION"));
+      children.push(sectionHeader("EDUCATION", layout));
 
       for (const edu of cvData.education) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const eduChildren: any[] = [
-          new TextRun({ text: edu.institution, bold: true, size: 19, color: "1A1A1A" }),
-          new TextRun({ text: "  —  " + edu.degree, size: 19, color: "1A1A1A" }),
+          new TextRun({ text: edu.institution, bold: true, size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
+          new TextRun({ text: "  —  " + edu.degree, size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
         ];
 
         if (edu.gpa_or_percentage?.trim()) {
           eduChildren.push(
-            new TextRun({ text: "  |  " + edu.gpa_or_percentage.trim(), size: 19, color: "444444" })
+            new TextRun({ text: "  |  " + edu.gpa_or_percentage.trim(), size: scaleSize(19, layout.bodySize), color: "444444" })
           );
         }
 
         eduChildren.push(new Tab());
-        eduChildren.push(new TextRun({ text: edu.year, italics: true, size: 19, color: "888888" }));
+        eduChildren.push(new TextRun({ text: edu.year, italics: true, size: scaleSize(19, layout.bodySize), color: "888888" }));
 
         children.push(
           new Paragraph({
@@ -326,16 +490,6 @@ export async function POST(request: NextRequest) {
           })
         );
 
-        if (edu.details?.trim()) {
-          children.push(
-            new Paragraph({
-              children: [
-                new TextRun({ text: edu.details.trim(), size: 17, italics: true, color: "888888" }),
-              ],
-              spacing: { before: 0, after: 0 },
-            })
-          );
-        }
       }
     }
 
@@ -347,24 +501,25 @@ export async function POST(request: NextRequest) {
         : Object.values(cvData.skills as SkillCategories).some((v) => v?.length);
 
       if (hasSkills) {
-        children.push(sectionHeader("SKILLS"));
+        children.push(sectionHeader("SKILLS", layout));
 
         if (isArr) {
           children.push(
             new Paragraph({
               children: [
-                new TextRun({ text: (cvData.skills as string[]).join("  •  "), size: 19, color: "1A1A1A" }),
+                new TextRun({ text: (cvData.skills as string[]).join("  •  "), size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
               ],
               spacing: { before: 40, after: 0 },
             })
           );
         } else {
           const cats = cvData.skills as Record<string, string[]>;
-          const knownOrder = ["languages", "frameworks_and_tools", "cloud_databases_infra", "coursework"];
+          const knownOrder = ["languages", "frameworks_and_tools", "tools_and_platforms", "cloud_databases_infra", "coursework"];
           const knownLabels: Record<string, string> = {
             languages: "Languages",
             frameworks_and_tools: "Frameworks & Tools",
-            cloud_databases_infra: "Cloud / Databases / Infra",
+            tools_and_platforms: "Tools & Platforms",
+            cloud_databases_infra: "Tools & Platforms",
             coursework: "Coursework",
           };
           const toLabel = (k: string) =>
@@ -377,8 +532,8 @@ export async function POST(request: NextRequest) {
             children.push(
               new Paragraph({
                 children: [
-                  new TextRun({ text: toLabel(key) + ": ", bold: true, size: 19, color: "1A1A1A" }),
-                  new TextRun({ text: cats[key].join("  •  "), size: 19, color: "1A1A1A" }),
+                  new TextRun({ text: toLabel(key) + ": ", bold: true, size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
+                  new TextRun({ text: cats[key].join("  •  "), size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
                 ],
                 spacing: { before: 20, after: 0 },
               })
@@ -390,12 +545,12 @@ export async function POST(request: NextRequest) {
 
     // ── Projects ──────────────────────────────────────────────────────────
     if (cvData.projects?.length) {
-      children.push(sectionHeader("PROJECTS"));
+      children.push(sectionHeader("PROJECTS", layout));
 
       for (const proj of cvData.projects) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const projNameChildren: any[] = [
-          new TextRun({ text: proj.name, bold: true, size: 20, color: "1A1A1A" }),
+          new TextRun({ text: proj.name, bold: true, size: scaleSize(20, layout.bodySize), color: "1A1A1A" }),
         ];
 
         if (proj.links?.length) {
@@ -404,7 +559,7 @@ export async function POST(request: NextRequest) {
             projNameChildren.push(
               new ExternalHyperlink({
                 link: safeHref(link.url),
-                children: [new TextRun({ text: `[${link.label}]`, size: 17, color: "2B579A" })],
+                children: [new TextRun({ text: `[${link.label}]`, size: scaleSize(17, layout.bodySize), color: "2B579A" })],
               })
             );
           }
@@ -418,7 +573,7 @@ export async function POST(request: NextRequest) {
           children.push(
             new Paragraph({
               children: [
-                new TextRun({ text: proj.tech_stack.trim(), size: 17, italics: true, color: "444444" }),
+                new TextRun({ text: proj.tech_stack.trim(), size: scaleSize(17, layout.bodySize), italics: true, color: "444444" }),
               ],
               spacing: { before: 0, after: 0 },
             })
@@ -428,25 +583,25 @@ export async function POST(request: NextRequest) {
         if (proj.description?.trim()) {
           children.push(
             new Paragraph({
-              children: [new TextRun({ text: proj.description.trim(), size: 17, color: "444444" })],
+              children: [new TextRun({ text: proj.description.trim(), size: scaleSize(17, layout.bodySize), color: "444444" })],
               spacing: { before: 0, after: 0 },
             })
           );
         }
 
         for (const bullet of proj.bullets) {
-          children.push(bulletParagraph(bullet));
+          children.push(bulletParagraph(bullet, layout));
         }
       }
     }
 
     // ── Certifications ────────────────────────────────────────────────────
     if (cvData.certifications?.length) {
-      children.push(sectionHeader("CERTIFICATIONS"));
+      children.push(sectionHeader("CERTIFICATIONS", layout));
       for (const cert of cvData.certifications) {
         children.push(
           new Paragraph({
-            children: parseBoldRuns(cert, 19, "1A1A1A"),
+            children: parseBoldRuns(cert, scaleSize(19, layout.bodySize), "1A1A1A"),
             spacing: { before: 40, after: 0 },
           })
         );
@@ -455,11 +610,11 @@ export async function POST(request: NextRequest) {
 
     // ── Publications ──────────────────────────────────────────────────────
     if (cvData.publications?.length) {
-      children.push(sectionHeader("PUBLICATIONS"));
+      children.push(sectionHeader("PUBLICATIONS", layout));
       for (const pub of cvData.publications) {
         children.push(
           new Paragraph({
-            children: parseBoldRuns(pub, 19, "1A1A1A"),
+            children: parseBoldRuns(pub, scaleSize(19, layout.bodySize), "1A1A1A"),
             spacing: { before: 40, after: 0 },
           })
         );
@@ -468,11 +623,11 @@ export async function POST(request: NextRequest) {
 
     // ── Interests ─────────────────────────────────────────────────────────
     if (cvData.interests?.length) {
-      children.push(sectionHeader("INTERESTS"));
+      children.push(sectionHeader("INTERESTS", layout));
       children.push(
         new Paragraph({
           children: [
-            new TextRun({ text: cvData.interests.join("  •  "), size: 19, color: "1A1A1A" }),
+            new TextRun({ text: cvData.interests.join("  •  "), size: scaleSize(19, layout.bodySize), color: "1A1A1A" }),
           ],
           spacing: { before: 40, after: 0 },
         })
@@ -483,9 +638,9 @@ export async function POST(request: NextRequest) {
     if (cvData.additional_sections?.length) {
       for (const section of cvData.additional_sections) {
         if (!section.title || !section.items?.length) continue;
-        children.push(sectionHeader(section.title.toUpperCase()));
+        children.push(sectionHeader(section.title.toUpperCase(), layout));
         for (const item of section.items) {
-          children.push(bulletParagraph(item));
+          children.push(bulletParagraph(item, layout));
         }
       }
     }
@@ -500,7 +655,7 @@ export async function POST(request: NextRequest) {
       sections: [
         {
           properties: {
-            page: { margin: { top: 720, bottom: 720, left: 720, right: 720 } },
+            page: { margin: { top: layout.margin, bottom: layout.margin, left: layout.margin, right: layout.margin } },
           },
           children,
         },

@@ -37,13 +37,13 @@ General Principles
 • One bold metric per bullet. Wrap exactly one number or outcome in **double asterisks** — the single most impressive result. Not the action, not the method. This creates visual anchors for scanning.
 • No bold in the summary. The summary is a narrative, not a scan target.
 • Remove filler words: "responsible for," "helped with," "was involved in," "worked on," "assisted in." Replace with direct action verbs.
-• No first-person pronouns in bullets. "Led migration" not "I led migration." Exception: the summary can use "I" for a personal, human tone.
+• No first-person pronouns in bullets. "Led migration" not "I led migration."
 • No buzzword-only bullets. "Drove cross-functional alignment leveraging data-driven insights" says nothing. Every bullet must have at least one specific detail — a number, a tool, a stakeholder, a timeframe.
 
 Summary Rules
 
-• The summary is a short paragraph in first person. It should read like a person talking, not like a resume.
-• Structure: Who I am → What I do now → What I've done before → (Optional) What I'm looking for.
+• The summary is a short paragraph in implied first person. Do not start with "I am" and do not use explicit first-person pronouns. Write as: "Senior Product Manager building AI-powered products at consumer scale..."
+• Structure: Identity → Current scope → Prior experience → (Optional) Target role.
 • For experienced professionals (4+ years): 3-4 sentences. Lead with years of experience and domain expertise. Include 2-3 proof points with specific numbers.
 • For freshers / early career (0-3 years): 2-3 sentences. Lead with education and strongest experience. Don't inflate scope — be honest about level.
 • Never use: "passionate about," "results-driven professional," "seeking challenging opportunities," "dynamic individual," "self-motivated." These are meaningless.
@@ -186,7 +186,7 @@ The JSON must follow this exact structure:
   "skills": {
     "languages": ["Python", "JavaScript", "Go"],
     "frameworks_and_tools": ["React", "Node.js", "FastAPI"],
-    "cloud_databases_infra": ["AWS", "PostgreSQL", "Redis"],
+    "tools_and_platforms": ["AWS", "PostgreSQL", "Redis", "Razorpay"],
     "coursework": ["Data Structures", "Algorithms"]
   },
   "experience": [
@@ -198,6 +198,7 @@ The JSON must follow this exact structure:
       "sub_roles": [
         {
           "title": "job title",
+          "duration": "role-specific date range, if available",
           "subtitle": "optional engagement header e.g. 'Key Engagements:' or named engagement name, else omit",
           "bullets": ["bullet text with **bold metric** where applicable"]
         }
@@ -251,12 +252,13 @@ Rules for the JSON output:
 - In bullet strings, wrap exactly one number or outcome per bullet in **double asterisks** to indicate bold formatting.
 - Do NOT use **bold** anywhere in the summary string.
 - Keep all string values clean — no markdown headings, no extra newlines inside strings.
-- skills: use the categorized object format (languages, frameworks_and_tools, cloud_databases_infra, coursework) if the candidate's skills can be categorized. Use a plain string array only if the skills are a flat uncategorized list. Include ALL skills — do not drop any.
+- skills: use the categorized object format (languages, frameworks_and_tools, tools_and_platforms, coursework) if the candidate's skills can be categorized. Use "Tools & Platforms" for payment gateways, cloud, databases, infrastructure, and other platforms. Use a plain string array only if the skills are a flat uncategorized list. Include ALL skills — do not drop any.
 - projects: always include "tech_stack" if the candidate listed technologies. Include "links" for any GitHub, demo, or live project links.
 - education: always include "gpa_or_percentage" and "details" if the candidate provided them.
 - Experience must be in reverse chronological order (most recent first).
 - experience.sub_roles: Use ONE sub_role entry for a simple single-role entry. Use MULTIPLE sub_role entries when the original CV shows multiple roles at the same company OR named engagements under one role. Never flatten multiple sub-roles into one — preserve all sub-roles exactly as structured in the original.
 - experience.location: Include if the original CV lists a location per role.
 - experience.context: Preserve any intro paragraph or context line under a company header verbatim. Only clean grammar/clarity.
+- experience.sub_roles[].duration: Include the role-specific date range whenever the source CV provides one. This is rendered on the same line as the role title.
 - experience.sub_roles[].subtitle: Use for engagement headers like "Key Engagements:" or named engagement titles that appear before a set of bullets in the original CV.
 - Education placement: above experience for freshers, below for experienced professionals (reflect this in the JSON array order when generating the document).`;

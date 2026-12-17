@@ -51,10 +51,11 @@ const CV_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
           properties: {
             languages: { type: 'array', items: { type: 'string' } },
             frameworks_and_tools: { type: 'array', items: { type: 'string' } },
+            tools_and_platforms: { type: 'array', items: { type: 'string' } },
             cloud_databases_infra: { type: 'array', items: { type: 'string' } },
             coursework: { type: 'array', items: { type: 'string' } },
           },
-          required: ['languages', 'frameworks_and_tools', 'cloud_databases_infra', 'coursework'],
+          required: ['languages', 'frameworks_and_tools', 'tools_and_platforms', 'coursework'],
           additionalProperties: false,
         },
         experience: {
@@ -73,6 +74,7 @@ const CV_TOOL_INPUT_SCHEMA: Tool.InputSchema = {
                   properties: {
                     title: { type: 'string' },
                     subtitle: { type: 'string' },
+                    duration: { type: 'string' },
                     bullets: { type: 'array', items: { type: 'string' } },
                   },
                   required: ['title', 'bullets'],

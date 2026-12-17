@@ -16,6 +16,7 @@ type Contact = {
 type SubRole = {
   title: string;
   subtitle?: string | null;
+  duration?: string | null;
   bullets: string[];
 };
 
@@ -55,6 +56,7 @@ type SkillCategories = {
   languages?: string[];
   frameworks_and_tools?: string[];
   cloud_databases_infra?: string[];
+  tools_and_platforms?: string[];
   coursework?: string[];
 };
 
@@ -98,7 +100,15 @@ const LAYOUT_ATTEMPTS: LayoutParams[] = [
 ];
 
 function normalizeExp(exp: Experience): { company: string; duration: string; location?: string | null; context?: string | null; sub_roles: SubRole[] } {
-  if (exp.sub_roles?.length) return exp as any;
+  if (exp.sub_roles?.length) {
+    return {
+      company: exp.company,
+      duration: exp.duration,
+      location: exp.location,
+      context: exp.context,
+      sub_roles: exp.sub_roles,
+    };
+  }
   return {
     company: exp.company,
     duration: exp.duration,
@@ -276,7 +286,7 @@ function renderBullet(
   return y + lineH;
 }
 
-// Draw section header with blue underline. Returns new y.
+// Draw section header with a light gray underline. Returns new y.
 function sectionHeader(
   doc: jsPDF,
   title: string,
@@ -284,14 +294,14 @@ function sectionHeader(
   margin: number,
   contentW: number
 ): number {
-  const [r, g, b] = hex('2B579A');
+  const [r, g, b] = hex('333333');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(r, g, b);
   doc.text(title, margin, y);
   y += 1.5;
-  doc.setDrawColor(r, g, b);
-  doc.setLineWidth(0.4);
+  doc.setDrawColor(204, 204, 204);
+  doc.setLineWidth(0.176);
   doc.line(margin, y, margin + contentW, y);
   return y + 4;
 }
@@ -316,7 +326,7 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
   // ── Name ──────────────────────────────────────────────────────────────
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
-  const [nr, ng, nb] = hex('2B579A');
+  const [nr, ng, nb] = hex('000000');
   doc.setTextColor(nr, ng, nb);
   doc.text(cvData.name.toUpperCase(), PAGE_W / 2, y, { align: 'center' });
   y += 7;
@@ -405,20 +415,20 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
       const exp = normalizeExp(rawExp);
       y = checkPage(doc, y, 10, p.margin);
 
-      // Company + optional location (left) + duration (right)
+      // Company + description (left) + duration (right)
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(p.bfs + 1.5);
       const [er, eg, eb] = hex('1A1A1A');
       doc.setTextColor(er, eg, eb);
       const companyText = sanitizeForPdf(exp.company);
       doc.text(companyText, p.margin, y);
-      if (exp.location?.trim()) {
+      if (exp.context?.trim()) {
         const compW = doc.getTextWidth(companyText);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont('helvetica', 'italic');
         doc.setFontSize(p.bfs);
-        const [lr, lg, lb] = hex('888888');
+        const [lr, lg, lb] = hex('444444');
         doc.setTextColor(lr, lg, lb);
-        doc.text('  ·  ' + sanitizeForPdf(exp.location.trim()), p.margin + compW, y);
+        doc.text('  —  ' + sanitizeForPdf(exp.context.trim()), p.margin + compW, y);
       }
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(p.bfs);
@@ -426,11 +436,6 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
       doc.setTextColor(dr, dg, db);
       doc.text(sanitizeForPdf(exp.duration), p.margin + contentW, y, { align: 'right' });
       y += p.lh;
-
-      // Context paragraph
-      if (exp.context?.trim()) {
-        y = renderWrappedText(doc, sanitizeForPdf(exp.context.trim()), p.margin, y, contentW, p.bfs - 0.5, '444444', 'italic', p.lh);
-      }
 
       // Sub-roles
       for (const sr of exp.sub_roles) {
@@ -441,6 +446,14 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
           const [rr, rg, rb] = hex('444444');
           doc.setTextColor(rr, rg, rb);
           doc.text(sanitizeForPdf(sr.title), p.margin, y);
+          const roleDuration = sr.duration?.trim() || (exp.sub_roles.length === 1 ? exp.duration : '');
+          if (roleDuration) {
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(p.bfs);
+            const [dr, dg, db] = hex('888888');
+            doc.setTextColor(dr, dg, db);
+            doc.text(sanitizeForPdf(roleDuration), p.margin + contentW, y, { align: 'right' });
+          }
           y += p.lh;
         }
         if (sr.subtitle?.trim()) {
@@ -486,13 +499,6 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
       doc.text(edu.year, p.margin + contentW, y, { align: 'right' });
       y += p.lh + 0.5;
 
-      if (edu.details?.trim()) {
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(p.bfs - 1);
-        doc.setTextColor(yr2, yg, yb);
-        doc.text(edu.details.trim(), p.margin, y);
-        y += p.lh;
-      }
     }
     y += gap(1);
   }
@@ -512,11 +518,12 @@ function buildPDF(cvData: CVData, p: LayoutParams): jsPDF {
         y = renderWrappedText(doc, (cvData.skills as string[]).join('  •  '), p.margin, y, contentW, p.bfs, '1A1A1A', 'normal', p.lh);
       } else {
         const cats = cvData.skills as Record<string, string[]>;
-        const knownOrder = ['languages', 'frameworks_and_tools', 'cloud_databases_infra', 'coursework'];
+        const knownOrder = ['languages', 'frameworks_and_tools', 'tools_and_platforms', 'cloud_databases_infra', 'coursework'];
         const knownLabels: Record<string, string> = {
           languages: 'Languages',
           frameworks_and_tools: 'Frameworks & Tools',
-          cloud_databases_infra: 'Cloud / Databases / Infra',
+          tools_and_platforms: 'Tools & Platforms',
+          cloud_databases_infra: 'Tools & Platforms',
           coursework: 'Coursework',
         };
         const toLabel = (k: string) =>
