@@ -6,15 +6,33 @@ const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
-function extractJSON(text: string): string {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-  if (fenced) return fenced[1].trim();
-  const firstBrace = text.indexOf('{');
-  const lastBrace = text.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace !== -1) {
-    return text.slice(firstBrace, lastBrace + 1);
+type CVData = Record<string, unknown> & {
+  experience?: Array<{
+    bullets?: string[];
+    sub_roles?: Array<{ bullets: string[] }>;
+    company: string;
+  }>;
+  projects?: Array<{ bullets: string[]; name: string }>;
+};
+
+type ParsedGenerateResponse = CVData & {
+  cvData?: CVData;
+  changes?: string[];
+};
+
+function parseJSONResponse(text: string): unknown {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const cleaned = (fenced ? fenced[1] : text).trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const objectMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (objectMatch) {
+      return JSON.parse(objectMatch[0]);
+    }
+    throw new Error('Response did not contain a JSON object');
   }
-  return text.trim();
 }
 
 export async function POST(request: NextRequest) {
@@ -122,12 +140,18 @@ Return ONLY the JSON object. No markdown, no explanation.`;
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('');
-    const jsonStr = extractJSON(rawText);
-    const parsed = JSON.parse(jsonStr);
+    let parsed: unknown;
+    try {
+      parsed = parseJSONResponse(rawText);
+    } catch (error) {
+      console.error('[generate] Raw response text (first 500 chars):', rawText.slice(0, 500));
+      throw error;
+    }
 
     // Handle both direct CV data and wrapped response with changes
-    const cvData = parsed.cvData || parsed;
-    const changes = parsed.changes || null;
+    const response = parsed as ParsedGenerateResponse;
+    const cvData = response.cvData || response;
+    const changes = response.changes || null;
 
     console.log('[generate] Full cvData:', JSON.stringify(cvData, null, 2));
 
